@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS wage_notices;
 DROP TABLE IF EXISTS custom_roles;
 DROP TABLE IF EXISTS quiz_locks;
 DROP TABLE IF EXISTS audit_log;
@@ -47,6 +48,10 @@ CREATE TABLE employees (
     onboarding_token_used INTEGER NOT NULL DEFAULT 0,
     onboarding_template_id INTEGER REFERENCES onboarding_templates(id),
     date_of_birth TEXT,
+    pay_rate REAL,
+    pay_rate_type TEXT,
+    pay_frequency TEXT,
+    pay_day TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -258,4 +263,29 @@ CREATE TABLE custom_roles (
     name TEXT NOT NULL UNIQUE,
     description TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE wage_notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    created_by INTEGER REFERENCES employees(id),
+    created_by_name TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    employee_name TEXT NOT NULL,
+    job_title TEXT,
+    hire_date TEXT,
+    employer_legal_name TEXT NOT NULL,
+    employer_dba TEXT,
+    employer_address TEXT NOT NULL,
+    employer_phone TEXT,
+    pay_rate REAL NOT NULL,
+    pay_rate_type TEXT NOT NULL,
+    pay_frequency TEXT NOT NULL,
+    pay_day TEXT NOT NULL,
+    allowances TEXT,
+    other_notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    acknowledged_at TEXT,
+    employee_signature_text TEXT,
+    session_marker TEXT
 );

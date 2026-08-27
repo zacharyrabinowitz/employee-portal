@@ -284,6 +284,7 @@ ENTITY_LOOKUPS = {
     "note_id": ("notes", "body"),
     "slide_id": ("training_slides", "caption"),
     "element_id": ("slide_elements", "element_type"),
+    "notice_id": ("wage_notices", "employee_name"),
 }
 
 AUDIT_SKIP_PREFIXES = ("/static/",)
@@ -443,6 +444,10 @@ PERMISSION_CATEGORIES = [
         ("documents_signatures", "Remove individual employee signatures"),
         ("documents_assign", "Assign documents and toggle \"required for everyone\""),
     ]),
+    ("Wage Notices", [
+        ("wage_notices_create", "Create wage acknowledgement notices"),
+        ("wage_notices_delete", "Delete wage acknowledgement notices"),
+    ]),
     ("Training", [
         ("training_create", "Create training modules"),
         ("training_edit", "Edit training module details"),
@@ -474,6 +479,9 @@ PERMISSION_CATEGORIES = [
 ]
 PERMISSIONS = [item for _, items in PERMISSION_CATEGORIES for item in items]
 PERMISSION_KEYS = {key for key, _ in PERMISSIONS}
+
+WAGE_RATE_TYPES = ["Hourly", "Salary", "Daily", "Weekly", "Piece Rate", "Commission", "Other"]
+WAGE_PAY_FREQUENCIES = ["Weekly", "Bi-Weekly", "Semi-Monthly", "Monthly", "Other"]
 
 
 def has_permission(db, role, permission):
@@ -1102,6 +1110,10 @@ def employee_profile_admin(employee_id):
         "SELECT * FROM employee_uploads WHERE employee_id = ? ORDER BY uploaded_at DESC",
         (employee_id,),
     ).fetchall()
+    wage_notices = db.execute(
+        "SELECT * FROM wage_notices WHERE employee_id = ? ORDER BY created_at DESC",
+        (employee_id,),
+    ).fetchall()
 
     onboarding_link = None
     if employee["onboarding_token"] and not employee["onboarding_token_used"]:
@@ -1123,6 +1135,7 @@ def employee_profile_admin(employee_id):
         signatures=signatures,
         notes=notes,
         uploads=uploads,
+        wage_notices=wage_notices,
         onboarding_link=onboarding_link,
         onboarding_template=onboarding_template,
     )
@@ -1508,6 +1521,10 @@ def employee_dashboard():
              )""",
         (employee["id"],),
     ).fetchall()
+    pending_wage_notices = db.execute(
+        "SELECT * FROM wage_notices WHERE employee_id = ? AND status = 'pending' ORDER BY created_at",
+        (employee["id"],),
+    ).fetchall()
 
     next_step = None
     next_step_url = None
@@ -1537,6 +1554,7 @@ def employee_dashboard():
         train_total=train_total,
         training_pct=training_pct,
         pending_docs=pending_docs,
+        pending_wage_notices=pending_wage_notices,
         next_step=next_step,
         next_step_url=next_step_url,
     )
@@ -1749,13 +1767,230 @@ def employee_profile_self():
         (employee["id"],),
     ).fetchall()
     assignments, _, _, _ = training_progress(db, employee["id"])
+    wage_notices = db.execute(
+        "SELECT * FROM wage_notices WHERE employee_id = ? ORDER BY created_at DESC",
+        (employee["id"],),
+    ).fetchall()
 
     return render_template(
         "employee_profile_self.html",
         employee=employee,
         signatures=signatures,
         assignments=assignments,
+        wage_notices=wage_notices,
     )
+
+
+# ---------------------------------------------------------------------------
+# Wage Notices (admin/manager creation of a Notice & Acknowledgement of Pay
+# Rate, prefilled from data the system already has; employee reviews it and
+# acknowledges it; both sides can download it as a PDF via the browser's
+# print-to-PDF, which needs no extra dependency).
+# ---------------------------------------------------------------------------
+
+DEFAULT_WAGE_EMPLOYER_LEGAL_NAME = "Select Pour Ventures LLC"
+DEFAULT_WAGE_EMPLOYER_DBA = "The Draft Room"
+DEFAULT_WAGE_EMPLOYER_ADDRESS = "79 Perry Street, Buffalo, NY"
+DEFAULT_WAGE_EMPLOYER_PHONE = "716-303-5748"
+
+
+def _wage_notice_defaults(db, employee):
+    """Values to prefill the create form with: employer info remembered from
+    the last notice created (stored in portal_settings, falling back to this
+    company's info), and pay info already on file for this employee, if any."""
+    return {
+        "employer_legal_name": get_setting(db, "wage_employer_legal_name", DEFAULT_WAGE_EMPLOYER_LEGAL_NAME),
+        "employer_dba": get_setting(db, "wage_employer_dba", DEFAULT_WAGE_EMPLOYER_DBA),
+        "employer_address": get_setting(db, "wage_employer_address", DEFAULT_WAGE_EMPLOYER_ADDRESS),
+        "employer_phone": get_setting(db, "wage_employer_phone", DEFAULT_WAGE_EMPLOYER_PHONE),
+        "pay_rate": employee["pay_rate"] if employee["pay_rate"] is not None else "",
+        "pay_rate_type": employee["pay_rate_type"] or "Hourly",
+        "pay_frequency": employee["pay_frequency"] or "Weekly",
+        "pay_day": employee["pay_day"] or "",
+        "allowances": "",
+        "other_notes": "",
+    }
+
+
+@app.route("/admin/employees/<int:employee_id>/wage-notice/new", methods=["GET", "POST"])
+def wage_notice_new(employee_id):
+    resp = require_permission("wage_notices_create")
+    if resp:
+        return resp
+
+    db = get_db()
+    employee = db.execute("SELECT * FROM employees WHERE id = ?", (employee_id,)).fetchone()
+    if employee is None:
+        flash("Employee not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    if request.method == "POST":
+        form = {
+            "employer_legal_name": request.form.get("employer_legal_name", "").strip(),
+            "employer_dba": request.form.get("employer_dba", "").strip(),
+            "employer_address": request.form.get("employer_address", "").strip(),
+            "employer_phone": request.form.get("employer_phone", "").strip(),
+            "pay_rate": request.form.get("pay_rate", "").strip(),
+            "pay_rate_type": request.form.get("pay_rate_type", "").strip(),
+            "pay_frequency": request.form.get("pay_frequency", "").strip(),
+            "pay_day": request.form.get("pay_day", "").strip(),
+            "allowances": request.form.get("allowances", "").strip(),
+            "other_notes": request.form.get("other_notes", "").strip(),
+        }
+
+        error = None
+        if not form["employer_legal_name"] or not form["employer_address"]:
+            error = "Employer legal name and address are required."
+        elif not form["pay_rate_type"] or form["pay_rate_type"] not in WAGE_RATE_TYPES:
+            error = "Please choose a valid pay rate basis."
+        elif not form["pay_frequency"] or form["pay_frequency"] not in WAGE_PAY_FREQUENCIES:
+            error = "Please choose a valid pay frequency."
+        elif not form["pay_day"]:
+            error = "Regular payday is required."
+
+        pay_rate_val = None
+        if error is None:
+            try:
+                pay_rate_val = float(form["pay_rate"])
+                if pay_rate_val < 0:
+                    raise ValueError
+            except ValueError:
+                error = "Rate of pay must be a valid, non-negative number."
+
+        if error:
+            flash(error, "error")
+            return render_template(
+                "wage_notice_form.html",
+                employee=employee,
+                defaults=form,
+                wage_rate_types=WAGE_RATE_TYPES,
+                wage_pay_frequencies=WAGE_PAY_FREQUENCIES,
+            )
+
+        db.execute(
+            """INSERT INTO wage_notices
+               (employee_id, created_by, created_by_name, status, employee_name, job_title, hire_date,
+                employer_legal_name, employer_dba, employer_address, employer_phone,
+                pay_rate, pay_rate_type, pay_frequency, pay_day, allowances, other_notes)
+               VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                employee_id, session.get("user_id"), session.get("name"),
+                employee["name"], employee["job_title"], employee["hire_date"],
+                form["employer_legal_name"], form["employer_dba"] or None, form["employer_address"],
+                form["employer_phone"] or None,
+                pay_rate_val, form["pay_rate_type"], form["pay_frequency"],
+                form["pay_day"], form["allowances"] or None, form["other_notes"] or None,
+            ),
+        )
+
+        # Remember these as the defaults for next time — both for this employee
+        # (pay info) and portal-wide (employer info), so the form keeps getting
+        # easier to fill in as it's used.
+        db.execute(
+            """UPDATE employees SET pay_rate = ?, pay_rate_type = ?,
+               pay_frequency = ?, pay_day = ? WHERE id = ?""",
+            (pay_rate_val, form["pay_rate_type"], form["pay_frequency"], form["pay_day"], employee_id),
+        )
+        set_setting(db, "wage_employer_legal_name", form["employer_legal_name"])
+        set_setting(db, "wage_employer_dba", form["employer_dba"])
+        set_setting(db, "wage_employer_address", form["employer_address"])
+        set_setting(db, "wage_employer_phone", form["employer_phone"])
+        db.commit()
+
+        flash(f"Wage notice created for {employee['name']}. They can now review and acknowledge it.", "success")
+        return redirect(url_for("employee_profile_admin", employee_id=employee_id))
+
+    defaults = _wage_notice_defaults(db, employee)
+    return render_template(
+        "wage_notice_form.html",
+        employee=employee,
+        defaults=defaults,
+        wage_rate_types=WAGE_RATE_TYPES,
+        wage_pay_frequencies=WAGE_PAY_FREQUENCIES,
+    )
+
+
+@app.route("/wage-notice/<int:notice_id>")
+def wage_notice_view(notice_id):
+    resp = require_login()
+    if resp:
+        return resp
+
+    db = get_db()
+    notice = db.execute("SELECT * FROM wage_notices WHERE id = ?", (notice_id,)).fetchone()
+    if notice is None:
+        flash("Wage notice not found.", "error")
+        return redirect(url_for("employee_dashboard"))
+
+    is_owner = notice["employee_id"] == session.get("user_id")
+    is_admin_side = session.get("role") in get_admin_side_roles(db)
+    if not is_owner and not is_admin_side:
+        flash("You don't have permission to view that.", "error")
+        return redirect(url_for("employee_dashboard"))
+
+    return render_template(
+        "wage_notice_view.html",
+        notice=notice,
+        is_owner=is_owner,
+        is_admin_side=is_admin_side,
+        can_delete=is_admin_side and has_permission(db, session.get("role"), "wage_notices_delete"),
+    )
+
+
+@app.route("/wage-notice/<int:notice_id>/acknowledge", methods=["POST"])
+def wage_notice_acknowledge(notice_id):
+    resp = require_login()
+    if resp:
+        return resp
+
+    db = get_db()
+    notice = db.execute("SELECT * FROM wage_notices WHERE id = ?", (notice_id,)).fetchone()
+    if notice is None:
+        flash("Wage notice not found.", "error")
+        return redirect(url_for("employee_dashboard"))
+
+    if notice["employee_id"] != session.get("user_id"):
+        flash("You don't have permission to do that.", "error")
+        return redirect(url_for("employee_dashboard"))
+
+    if notice["status"] == "acknowledged":
+        flash("This notice has already been acknowledged.", "error")
+        return redirect(url_for("wage_notice_view", notice_id=notice_id))
+
+    signature_text = request.form.get("signature_text", "").strip()
+    agree = request.form.get("agree") == "on"
+    if not signature_text or not agree:
+        flash("Please type your full name and check the agreement box.", "error")
+        return redirect(url_for("wage_notice_view", notice_id=notice_id))
+
+    db.execute(
+        """UPDATE wage_notices SET status = 'acknowledged', acknowledged_at = datetime('now'),
+           employee_signature_text = ?, session_marker = ? WHERE id = ?""",
+        (signature_text, request.remote_addr, notice_id),
+    )
+    db.commit()
+
+    flash("Wage notice acknowledged.", "success")
+    return redirect(url_for("wage_notice_view", notice_id=notice_id))
+
+
+@app.route("/admin/wage-notice/<int:notice_id>/delete", methods=["POST"])
+def wage_notice_delete(notice_id):
+    resp = require_permission("wage_notices_delete")
+    if resp:
+        return resp
+
+    db = get_db()
+    notice = db.execute("SELECT * FROM wage_notices WHERE id = ?", (notice_id,)).fetchone()
+    if notice is None:
+        flash("Wage notice not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    employee_id = notice["employee_id"]
+    db.execute("DELETE FROM wage_notices WHERE id = ?", (notice_id,))
+    db.commit()
+    flash("Wage notice deleted.", "success")
+    return redirect(url_for("employee_profile_admin", employee_id=employee_id))
 
 
 # ---------------------------------------------------------------------------

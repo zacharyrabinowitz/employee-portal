@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Create Wage Notice · {{ employee.name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Create Wage Notice</h1>
+    <p class="page-subtitle">Notice &amp; Acknowledgement of Pay Rate for {{ employee.name }}. Fields already on file are prefilled — review and adjust before sending.</p>
+  </div>
+  <a class="btn btn-secondary" href="{{ url_for('employee_profile_admin', employee_id=employee.id) }}">Cancel</a>
+</div>
+
+<form method="post" action="{{ url_for('wage_notice_new', employee_id=employee.id) }}">
+  <div class="card-grid">
+    <div class="card">
+      <h3>Employee</h3>
+      <p><strong>Name:</strong> {{ employee.name }}</p>
+      <p><strong>Job Title:</strong> {{ employee.job_title or '—' }}</p>
+      <p><strong>Hire Date:</strong> {{ employee.hire_date or '—' }}</p>
+      <p class="form-hint">Pulled automatically from this employee's profile. To change these, <a href="{{ url_for('edit_employee', employee_id=employee.id) }}">edit the employee</a> first.</p>
+    </div>
+
+    <div class="card">
+      <h3>Employer Information</h3>
+      <div class="form-group">
+        <label for="employer_legal_name">Legal Name of Employer</label>
+        <input type="text" id="employer_legal_name" name="employer_legal_name" value="{{ defaults.employer_legal_name }}" required>
+      </div>
+      <div class="form-group">
+        <label for="employer_dba">Doing Business As (if different)</label>
+        <input type="text" id="employer_dba" name="employer_dba" value="{{ defaults.employer_dba }}">
+      </div>
+      <div class="form-group">
+        <label for="employer_address">Physical Address</label>
+        <input type="text" id="employer_address" name="employer_address" value="{{ defaults.employer_address }}" required>
+      </div>
+      <div class="form-group">
+        <label for="employer_phone">Phone Number</label>
+        <input type="tel" id="employer_phone" name="employer_phone" value="{{ defaults.employer_phone }}">
+      </div>
+      <p class="form-hint">Remembered as the default for future wage notices.</p>
+    </div>
+
+    <div class="card">
+      <h3>Rate of Pay</h3>
+      <div class="form-group">
+        <label for="pay_rate">Rate of Pay</label>
+        <input type="number" step="0.01" min="0" id="pay_rate" name="pay_rate" value="{{ defaults.pay_rate }}" required>
+      </div>
+      <div class="form-group">
+        <label for="pay_rate_type">Basis</label>
+        <select id="pay_rate_type" name="pay_rate_type" required>
+          {% for opt in wage_rate_types %}
+            <option value="{{ opt }}" {% if defaults.pay_rate_type == opt %}selected{% endif %}>{{ opt }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="allowances">Allowances Claimed (tip, meal, lodging credit, etc.)</label>
+        <textarea id="allowances" name="allowances" placeholder="e.g. None, or details of any credit claimed">{{ defaults.allowances }}</textarea>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Payday Schedule</h3>
+      <div class="form-group">
+        <label for="pay_frequency">Pay Frequency</label>
+        <select id="pay_frequency" name="pay_frequency" required>
+          {% for opt in wage_pay_frequencies %}
+            <option value="{{ opt }}" {% if defaults.pay_frequency == opt %}selected{% endif %}>{{ opt }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="pay_day">Regular Payday</label>
+        <input type="text" id="pay_day" name="pay_day" value="{{ defaults.pay_day }}" placeholder="e.g. Every other Friday" required>
+      </div>
+      <div class="form-group">
+        <label for="other_notes">Additional Terms / Notes (optional)</label>
+        <textarea id="other_notes" name="other_notes">{{ defaults.other_notes }}</textarea>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="max-width:640px;">
+    <button type="submit" class="btn btn-primary">Create &amp; Send to {{ employee.name.split(' ')[0] }}</button>
+    <p class="form-hint">{{ employee.name }} will see this on their dashboard and must review and acknowledge it. You'll be able to view or download it as a PDF at any time.</p>
+  </div>
+</form>
+{% endblock %}

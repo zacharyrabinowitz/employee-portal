@@ -47,6 +47,14 @@
   </a>
   {% endif %}
 
+  {% if pending_wage_notices %}
+  <a class="big-tile big-tile-alert" href="{{ url_for('wage_notice_view', notice_id=pending_wage_notices[0].id) }}">
+    <div class="big-tile-icon">💵</div>
+    <div class="big-tile-label">Wage Notice</div>
+    <div class="big-tile-sub">{{ pending_wage_notices|length }} waiting for your acknowledgement</div>
+  </a>
+  {% endif %}
+
   <a class="big-tile" href="{{ url_for('employee_profile_self') }}">
     <div class="big-tile-icon">👤</div>
     <div class="big-tile-label">My Profile</div>

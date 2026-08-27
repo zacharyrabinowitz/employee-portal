@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Wage Notice · {{ notice.employee_name }}{% endblock %}
+{% block content %}
+<style>
+  .notice-sheet { max-width: 760px; margin: 0 auto; }
+  .notice-sheet h2 { margin-top: 0; }
+  .notice-section { padding: 1rem 0; border-bottom: 1px solid var(--border); }
+  .notice-section:last-child { border-bottom: none; }
+  .notice-section h4 { margin: 0 0 0.5rem; text-transform: uppercase; font-size: 0.8rem; letter-spacing: 0.04em; color: var(--muted, #667); }
+  .notice-row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.2rem 0; }
+  .notice-row span:first-child { color: var(--muted, #667); }
+  .notice-row span:last-child { font-weight: 600; text-align: right; }
+  @media print {
+    .navbar, .no-print { display: none !important; }
+    .container { max-width: 100%; }
+    .card { box-shadow: none; border: 1px solid #999; }
+  }
+</style>
+
+<div class="page-header no-print">
+  <div>
+    <h1>Wage Notice</h1>
+    <p class="page-subtitle">
+      {% if notice.status == 'acknowledged' %}
+        <span class="badge badge-success">Acknowledged</span>
+      {% else %}
+        <span class="badge badge-warning">Pending Acknowledgement</span>
+      {% endif %}
+    </p>
+  </div>
+  <div class="btn-row">
+    <button type="button" class="btn btn-secondary" onclick="window.print();">Download as PDF</button>
+    {% if is_admin_side %}
+      <a class="btn btn-secondary" href="{{ url_for('employee_profile_admin', employee_id=notice.employee_id) }}">Back to Profile</a>
+    {% else %}
+      <a class="btn btn-secondary" href="{{ url_for('employee_dashboard') }}">Back to Dashboard</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card notice-sheet">
+  <h2>Notice &amp; Acknowledgement of Pay Rate and Payday</h2>
+
+  <div class="notice-section">
+    <h4>Employer</h4>
+    <div class="notice-row"><span>Legal Name</span><span>{{ notice.employer_legal_name }}</span></div>
+    {% if notice.employer_dba %}
+    <div class="notice-row"><span>Doing Business As</span><span>{{ notice.employer_dba }}</span></div>
+    {% endif %}
+    <div class="notice-row"><span>Address</span><span>{{ notice.employer_address }}</span></div>
+    {% if notice.employer_phone %}
+    <div class="notice-row"><span>Phone</span><span>{{ notice.employer_phone }}</span></div>
+    {% endif %}
+  </div>
+
+  <div class="notice-section">
+    <h4>Employee</h4>
+    <div class="notice-row"><span>Name</span><span>{{ notice.employee_name }}</span></div>
+    <div class="notice-row"><span>Job Title</span><span>{{ notice.job_title or '—' }}</span></div>
+    <div class="notice-row"><span>Hire Date</span><span>{{ notice.hire_date or '—' }}</span></div>
+  </div>
+
+  <div class="notice-section">
+    <h4>Rate of Pay</h4>
+    <div class="notice-row"><span>Rate</span><span>${{ '%.2f'|format(notice.pay_rate) }} ({{ notice.pay_rate_type }})</span></div>
+    {% if notice.allowances %}
+    <div class="notice-row"><span>Allowances Claimed</span><span>{{ notice.allowances }}</span></div>
+    {% endif %}
+  </div>
+
+  <div class="notice-section">
+    <h4>Payday Schedule</h4>
+    <div class="notice-row"><span>Pay Frequency</span><span>{{ notice.pay_frequency }}</span></div>
+    <div class="notice-row"><span>Regular Payday</span><span>{{ notice.pay_day }}</span></div>
+  </div>
+
+  {% if notice.other_notes %}
+  <div class="notice-section">
+    <h4>Additional Terms</h4>
+    <p>{{ notice.other_notes }}</p>
+  </div>
+  {% endif %}
+
+  <div class="notice-section">
+    <h4>Acknowledgement</h4>
+    <p>By signing below, the employee acknowledges receipt of this notice of their rate(s) of pay, overtime rate (if applicable), allowances claimed, and regular payday, on the date signed.</p>
+
+    {% if notice.status == 'acknowledged' %}
+      <p class="badge badge-success">Signed by "{{ notice.employee_signature_text }}" on {{ notice.acknowledged_at | eastern }}</p>
+    {% elif is_owner %}
+      <form method="post" action="{{ url_for('wage_notice_acknowledge', notice_id=notice.id) }}" class="no-print">
+        <div class="form-group">
+          <label for="signature_text">Type your full name to sign</label>
+          <input type="text" id="signature_text" name="signature_text" required placeholder="Full Name">
+        </div>
+        <div class="checkbox-row form-group">
+          <input type="checkbox" id="agree" name="agree" required>
+          <label for="agree">I have received and reviewed this notice of my rate(s) of pay and payday.</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Acknowledge &amp; Sign</button>
+      </form>
+      <p class="form-hint">Not yet acknowledged by {{ notice.employee_name }}.</p>
+    {% else %}
+      <p class="badge badge-warning">Awaiting {{ notice.employee_name }}'s acknowledgement.</p>
+    {% endif %}
+  </div>
+
+  <p class="form-hint">Created by {{ notice.created_by_name or 'an administrator' }} on {{ notice.created_at | eastern }}.</p>
+</div>
+
+{% if can_delete %}
+<div class="card confirm-box no-print" style="max-width:760px; margin:1.5rem auto 0;">
+  <p>Deleting this wage notice removes it permanently.</p>
+  <form method="post" action="{{ url_for('wage_notice_delete', notice_id=notice.id) }}" onsubmit="return confirm('Delete this wage notice?');">
+    <button type="submit" class="btn btn-danger">Delete Wage Notice</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

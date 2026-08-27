@@ -396,6 +396,52 @@ def migrate():
             )
             print(f"Expanded Manager permission '{old_key}' into: {', '.join(new_keys)}")
 
+    if not column_exists(conn, "employees", "pay_rate"):
+        conn.execute("ALTER TABLE employees ADD COLUMN pay_rate REAL")
+        conn.execute("ALTER TABLE employees ADD COLUMN pay_rate_type TEXT")
+        conn.execute("ALTER TABLE employees ADD COLUMN pay_frequency TEXT")
+        conn.execute("ALTER TABLE employees ADD COLUMN pay_day TEXT")
+        print("Added employees pay columns (pay_rate, pay_rate_type, pay_frequency, pay_day)")
+
+    if not table_exists(conn, "wage_notices"):
+        conn.execute(
+            """CREATE TABLE wage_notices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL REFERENCES employees(id),
+                created_by INTEGER REFERENCES employees(id),
+                created_by_name TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                employee_name TEXT NOT NULL,
+                job_title TEXT,
+                hire_date TEXT,
+                employer_legal_name TEXT NOT NULL,
+                employer_dba TEXT,
+                employer_address TEXT NOT NULL,
+                employer_phone TEXT,
+                pay_rate REAL NOT NULL,
+                pay_rate_type TEXT NOT NULL,
+                pay_frequency TEXT NOT NULL,
+                pay_day TEXT NOT NULL,
+                allowances TEXT,
+                other_notes TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                acknowledged_at TEXT,
+                employee_signature_text TEXT,
+                session_marker TEXT
+            )"""
+        )
+        print("Created wage_notices table")
+
+    # Overtime rate was dropped from the wage notice feature — remove the
+    # columns from installs that picked them up while it briefly existed.
+    if column_exists(conn, "employees", "overtime_rate"):
+        conn.execute("ALTER TABLE employees DROP COLUMN overtime_rate")
+        print("Dropped employees.overtime_rate (overtime rate removed from wage notices)")
+
+    if table_exists(conn, "wage_notices") and column_exists(conn, "wage_notices", "overtime_rate"):
+        conn.execute("ALTER TABLE wage_notices DROP COLUMN overtime_rate")
+        print("Dropped wage_notices.overtime_rate (overtime rate removed from wage notices)")
+
     conn.commit()
     conn.close()
     print("Migration complete. No existing data was touched.")

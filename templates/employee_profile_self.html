@@ -54,6 +54,33 @@
 </div>
 
 <div class="card">
+  <h3>My Wage Notices</h3>
+  {% for notice in wage_notices %}
+    <div class="list-item">
+      <div class="list-item-info">
+        <strong>
+          {% if notice.status == 'acknowledged' %}
+            <span class="badge badge-success">Acknowledged</span>
+          {% else %}
+            <span class="badge badge-warning">Needs Acknowledgement</span>
+          {% endif %}
+          ${{ '%.2f'|format(notice.pay_rate) }} {{ notice.pay_rate_type }}
+        </strong>
+        <span>
+          Created {{ notice.created_at | eastern }}
+          {% if notice.status == 'acknowledged' %} · Signed {{ notice.acknowledged_at | eastern }}{% endif %}
+        </span>
+      </div>
+      <a class="btn {{ 'btn-primary' if notice.status != 'acknowledged' else 'btn-secondary' }} btn-small" href="{{ url_for('wage_notice_view', notice_id=notice.id) }}">
+        {{ 'Review & Sign' if notice.status != 'acknowledged' else 'View' }}
+      </a>
+    </div>
+  {% else %}
+    <p class="empty-state">No wage notices yet.</p>
+  {% endfor %}
+</div>
+
+<div class="card">
   <h3>My Training History</h3>
   {% for a in assignments %}
     <div class="list-item">
