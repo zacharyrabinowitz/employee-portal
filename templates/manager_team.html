@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}My Team · Employee Portal{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>My Team</h1>
+    <p class="page-subtitle">Employees assigned to the onboarding checklists you manage.</p>
+  </div>
+</div>
+
+{% for team in teams %}
+<div class="card">
+  <h2>{{ team.template.name }}</h2>
+  {% if team.rows %}
+  <div class="form-group" style="max-width:400px;">
+    <input type="text" class="team-search" placeholder="Search this team by name, title, or department...">
+  </div>
+  <table class="responsive-table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Job / Department</th>
+        <th>Status</th>
+        <th>Hire Date</th>
+        <th>Checklist Progress</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in team.rows %}
+      <tr data-search="{{ (row.employee.name ~ ' ' ~ (row.employee.job_title or '') ~ ' ' ~ (row.employee.department or '')) | lower }}">
+        <td data-label="Name">{{ row.employee.name }}</td>
+        <td data-label="Job / Department">{{ row.employee.job_title or '—' }}{% if row.employee.department %} · {{ row.employee.department }}{% endif %}</td>
+        <td data-label="Status">{{ row.employee.status }}</td>
+        <td data-label="Hire Date">{{ row.employee.hire_date or '—' }}</td>
+        <td data-label="Checklist Progress" style="min-width:140px;">
+          <div class="progress-label"><span>{{ row.onboarding_pct }}%</span></div>
+          <div class="progress-track"><div class="progress-fill" style="width:{{ row.onboarding_pct }}%;"></div></div>
+        </td>
+        <td data-label=""><a class="btn btn-secondary btn-small" href="{{ url_for('manager_employee_checklist', employee_id=row.employee.id) }}">Manage Checklist</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="empty-state team-search-empty" style="display:none;">No team members match your search.</p>
+  {% else %}
+  <p class="empty-state">No employees are assigned to this checklist yet.</p>
+  {% endif %}
+</div>
+{% else %}
+<div class="card">
+  <p class="empty-state">No onboarding checklists are assigned to you yet. Ask an administrator to assign you to a checklist in Settings → Onboarding Checklists.</p>
+</div>
+{% endfor %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.team-search').forEach(function (input) {
+    var table = input.closest('.card').querySelector('tbody');
+    var rows = table.querySelectorAll('tr');
+    var empty = input.closest('.card').querySelector('.team-search-empty');
+    input.addEventListener('input', function () {
+      var query = input.value.trim().toLowerCase();
+      var visible = 0;
+      rows.forEach(function (row) {
+        var matches = !query || (row.dataset.search || '').indexOf(query) !== -1;
+        row.style.display = matches ? '' : 'none';
+        if (matches) visible++;
+      });
+      empty.style.display = visible ? 'none' : '';
+    });
+  });
+});
+</script>
+{% endblock %}

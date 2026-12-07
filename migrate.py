@@ -45,6 +45,14 @@ def table_exists(conn, table):
 def migrate():
     conn = sqlite3.connect(DB_PATH)
 
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS checklist_manager_assignments (
+            template_id INTEGER PRIMARY KEY REFERENCES onboarding_templates(id) ON DELETE CASCADE,
+            manager_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            assigned_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"""
+    )
+
     if not column_exists(conn, "employee_uploads", "onboarding_step_id"):
         conn.execute(
             "ALTER TABLE employee_uploads ADD COLUMN onboarding_step_id INTEGER "

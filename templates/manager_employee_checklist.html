@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}{{ employee.name }} Checklist · Employee Portal{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ employee.name }}</h1>
+    <p class="page-subtitle">{{ employee.job_title or 'No title set' }} · {{ employee.department or 'No department' }} · {{ employee.checklist_name }}</p>
+  </div>
+  <a class="btn btn-secondary" href="{{ url_for('manager_team') }}">Back to My Team</a>
+</div>
+
+<div class="card">
+  <div class="progress-label"><span>{{ steps_done }} of {{ steps_total }} steps complete</span><span>{{ onboarding_pct }}%</span></div>
+  <div class="progress-track"><div class="progress-fill" style="width:{{ onboarding_pct }}%;"></div></div>
+</div>
+
+<div class="card">
+  <h2>Checklist Tasks</h2>
+  {% for step in steps %}
+  <div class="list-item">
+    <div class="list-item-info">
+      <strong>{{ step.step_name }}</strong>
+      <span>
+        {% if step.completed_at %}
+          {% if step.step_type == 'document' and step_uploads.get(step.id) %}
+            Signed scan uploaded {{ step_uploads[step.id].uploaded_at | eastern }}
+          {% else %}
+            Completed {{ step.completed_at | eastern }}
+          {% endif %}
+        {% else %}
+          {% if step.step_type == 'task' %}Task{% elif step.step_type == 'upload' %}Document upload{% elif step.step_type == 'document' %}Signature required{% elif step.step_type == 'training' %}Training{% elif step.step_type == 'quiz' %}Quiz{% else %}Checklist item{% endif %} · Not yet completed
+        {% endif %}
+      </span>
+    </div>
+    <div class="btn-row">
+      {% if step.completed_at %}
+        <span class="badge badge-success">Done</span>
+        {% if step_uploads.get(step.id) %}
+          <a class="btn btn-secondary btn-small" href="{{ url_for('employee_upload_file', upload_id=step_uploads[step.id].id) }}" target="_blank" rel="noopener">View Upload</a>
+        {% endif %}
+      {% elif step.step_type == 'task' and can_complete_checklists %}
+        <form method="post" action="{{ url_for('manager_complete_checklist_task', employee_id=employee.id, step_id=step.id) }}">
+          <button type="submit" class="btn btn-primary btn-small">Mark Complete</button>
+        </form>
+      {% elif step.step_type in ('upload', 'document') and can_complete_checklists %}
+        <form method="post" action="{{ url_for('manager_upload_checklist_document', employee_id=employee.id, step_id=step.id) }}" enctype="multipart/form-data" class="btn-row" style="align-items:center;">
+          <input type="file" name="upload_file" required accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg" aria-label="Document to upload for {{ employee.name }}" style="max-width:220px;">
+          <button type="submit" class="btn btn-primary btn-small">{% if step.step_type == 'document' %}Upload Signed Scan{% else %}Upload for Employee{% endif %}</button>
+        </form>
+      {% endif %}
+      {% if can_edit_checklists %}
+      <form method="post" action="{{ url_for('delete_employee_onboarding_step', step_id=step.id) }}" onsubmit="return confirm('Remove this checklist step?');">
+        <button type="submit" class="btn btn-danger btn-small">Remove</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <p class="empty-state">No checklist steps.</p>
+  {% endfor %}
+</div>
+
+{% if can_edit_checklists %}
+<div class="card" style="max-width:640px;">
+  <h2>Request a Document</h2>
+  <p class="form-hint">Add an upload request to {{ employee.name }}'s checklist. A manager with the checklist-action permission can upload it for them.</p>
+  <form method="post" action="{{ url_for('request_employee_upload', employee_id=employee.id) }}">
+    <div class="form-group">
+      <label for="label">What document should be uploaded?</label>
+      <input type="text" id="label" name="label" placeholder="e.g. Signed policy acknowledgement" required>
+    </div>
+    <button type="submit" class="btn btn-secondary btn-small">Add Upload Request</button>
+  </form>
+</div>
+{% endif %}
+
+{% if can_complete_checklists %}
+<div class="card-grid">
+  <div class="card" style="max-width:640px;">
+    <h2>Upload a Document</h2>
+    <p class="form-hint">Add a document to {{ employee.name }}'s file without changing their checklist.</p>
+    <form method="post" action="{{ url_for('manager_upload_employee_document', employee_id=employee.id) }}" enctype="multipart/form-data">
+      <div class="form-group">
+        <label for="document_label">Document name</label>
+        <input type="text" id="document_label" name="label" placeholder="e.g. Food handler certificate" required>
+      </div>
+      <div class="form-group">
+        <label for="document_file">File</label>
+        <input type="file" id="document_file" name="upload_file" required accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg">
+      </div>
+      <button type="submit" class="btn btn-primary btn-small">Upload Document</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Documents on File</h2>
+  {% for upload in uploads %}
+  <div class="list-item">
+    <div class="list-item-info">
+      <strong>{{ upload.label }}</strong>
+      <span>Uploaded {{ upload.uploaded_at | eastern }}</span>
+    </div>
+    <a class="btn btn-secondary btn-small" href="{{ url_for('employee_upload_file', upload_id=upload.id) }}" target="_blank" rel="noopener">View Document</a>
+  </div>
+  {% else %}
+  <p class="empty-state">No documents uploaded yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}

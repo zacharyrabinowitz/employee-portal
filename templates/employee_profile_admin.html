@@ -78,11 +78,25 @@
               {% endif %}
               {{ step.step_name }}
             </span>
-            {% if can('employees_checklist') %}
-            <form method="post" action="{{ url_for('delete_employee_onboarding_step', step_id=step.id) }}" onsubmit="return confirm('Remove this step from {{ employee.name }}\'s checklist?');">
-              <button type="submit" class="btn btn-danger btn-small">Remove</button>
-            </form>
-            {% endif %}
+            <span class="btn-row">
+              {% if session.get('role') == 'Admin' and step.completed_at and step_uploads.get(step.id) %}
+              <a class="btn btn-secondary btn-small" href="{{ url_for('employee_upload_file', upload_id=step_uploads[step.id].id) }}" target="_blank" rel="noopener">View Upload</a>
+              {% elif session.get('role') == 'Admin' and not step.completed_at and step.step_type == 'task' %}
+              <form method="post" action="{{ url_for('manager_complete_checklist_task', employee_id=employee.id, step_id=step.id) }}">
+                <button type="submit" class="btn btn-primary btn-small">Mark Complete</button>
+              </form>
+              {% elif session.get('role') == 'Admin' and not step.completed_at and step.step_type in ('upload', 'document') %}
+              <form method="post" action="{{ url_for('manager_upload_checklist_document', employee_id=employee.id, step_id=step.id) }}" enctype="multipart/form-data" class="btn-row" style="align-items:center;">
+                <input type="file" name="upload_file" required accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg" aria-label="Upload document for {{ employee.name }}" style="max-width:200px;">
+                <button type="submit" class="btn btn-primary btn-small">{% if step.step_type == 'document' %}Upload Signed Scan{% else %}Upload{% endif %}</button>
+              </form>
+              {% endif %}
+              {% if can('employees_checklist') %}
+              <form method="post" action="{{ url_for('delete_employee_onboarding_step', step_id=step.id) }}" onsubmit="return confirm('Remove this checklist step?');">
+                <button type="submit" class="btn btn-danger btn-small">Remove</button>
+              </form>
+              {% endif %}
+            </span>
           </li>
           {% else %}
           <li class="empty-state">No onboarding steps.</li>
@@ -140,7 +154,20 @@
       </div>
 
       <div class="card">
-        <h3>Uploaded by Employee</h3>
+        <h3>Uploaded Documents</h3>
+        {% if session.get('role') == 'Admin' %}
+        <form method="post" action="{{ url_for('manager_upload_employee_document', employee_id=employee.id) }}" enctype="multipart/form-data" style="margin-bottom:1.25rem;">
+          <div class="form-group">
+            <label for="admin_document_label">Document name</label>
+            <input type="text" id="admin_document_label" name="label" placeholder="e.g. Food handler certificate" required>
+          </div>
+          <div class="form-group">
+            <label for="admin_document_file">File</label>
+            <input type="file" id="admin_document_file" name="upload_file" required accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg">
+          </div>
+          <button type="submit" class="btn btn-primary btn-small">Upload for {{ employee.name }}</button>
+        </form>
+        {% endif %}
         {% for upload in uploads %}
           <div class="list-item">
             <div class="list-item-info">

@@ -70,6 +70,12 @@ CREATE TABLE onboarding_template_items (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE checklist_manager_assignments (
+    template_id INTEGER PRIMARY KEY REFERENCES onboarding_templates(id) ON DELETE CASCADE,
+    manager_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    assigned_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE documents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,

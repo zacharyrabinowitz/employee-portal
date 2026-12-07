@@ -22,6 +22,9 @@
       {% set path = request.path %}
       {% if is_admin_side_role(role) %}
         <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if path.startswith('/admin/dashboard') or path == '/' else '' }}">🏠 Dashboard</a>
+        {% if role == 'Manager' and has_assigned_checklists is defined and has_assigned_checklists() %}
+        <a href="{{ url_for('manager_team') }}" class="{{ 'active' if path.startswith('/manager/team') else '' }}">👥 My Team</a>
+        {% endif %}
         <a href="{{ url_for('admin_documents') }}" class="{{ 'active' if path.startswith('/admin/documents') or path.startswith('/employee/documents') else '' }}">📄 Documents</a>
         <a href="{{ url_for('admin_training') }}" class="{{ 'active' if path.startswith('/admin/training') else '' }}">🎓 Training</a>
         <a href="{{ url_for('admin_quizzes') }}" class="{{ 'active' if path.startswith('/admin/quizzes') else '' }}">📝 Quizzes</a>

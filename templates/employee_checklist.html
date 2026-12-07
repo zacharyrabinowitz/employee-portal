@@ -28,7 +28,10 @@
       </div>
       {% if step.completed_at %}
         <span class="badge badge-success">Done</span>
-        {% if step.step_type == 'upload' and step_uploads.get(step.id) %}
+        {% if step_uploads.get(step.id) %}
+          {% if step.step_type == 'document' %}
+          <span class="form-hint">Signed scan uploaded by manager</span>
+          {% endif %}
           <a class="btn btn-secondary btn-small" href="{{ url_for('employee_upload_file', upload_id=step_uploads[step.id].id) }}" target="_blank" rel="noopener">View</a>
         {% elif step.step_type == 'document' %}
           <a class="btn btn-secondary btn-small" href="{{ url_for('document_sign', document_id=step.related_id) }}">View</a>

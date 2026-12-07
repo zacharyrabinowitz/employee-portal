@@ -50,6 +50,14 @@
 {% endif %}
 
 <div class="big-tile-grid">
+  {% if has_assigned_checklists is defined and has_assigned_checklists() %}
+  <a class="big-tile" href="{{ url_for('manager_team') }}">
+    <div class="big-tile-icon">👥</div>
+    <div class="big-tile-label">My Team</div>
+    <div class="big-tile-sub">Employees on your assigned checklists</div>
+  </a>
+  {% endif %}
+
   <a class="big-tile" href="#employee-table">
     <div class="big-tile-icon">👥</div>
     <div class="big-tile-label">Employees</div>

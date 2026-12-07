@@ -226,6 +226,13 @@ def get_db():
         g.db = sqlite3.connect(DB_PATH)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        g.db.execute(
+            """CREATE TABLE IF NOT EXISTS checklist_manager_assignments (
+                template_id INTEGER PRIMARY KEY REFERENCES onboarding_templates(id) ON DELETE CASCADE,
+                manager_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                assigned_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"""
+        )
     return g.db
 
 
@@ -436,6 +443,7 @@ PERMISSION_CATEGORIES = [
         ("employees_password", "Change an employee's password"),
         ("employees_notes", "Add, edit, and delete notes on an employee"),
         ("employees_checklist", "Edit an employee's individual checklist (remove steps, request uploads)"),
+        ("employees_checklist_actions", "Complete checklist tasks and upload documents for employees"),
     ]),
     ("Documents", [
         ("documents_create", "Create new policy documents"),
@@ -512,6 +520,53 @@ def require_permission(permission):
     return None
 
 
+def manager_can_manage_employee_checklist(db, employee_id):
+    role = session.get("role")
+    if role != "Manager" and role not in get_custom_role_names(db):
+        return False
+    return db.execute(
+        """SELECT 1
+           FROM employees e
+           JOIN checklist_manager_assignments a
+             ON a.template_id = e.onboarding_template_id
+           WHERE e.id = ? AND a.manager_id = ?""",
+        (employee_id, session.get("user_id")),
+    ).fetchone() is not None
+
+
+def require_checklist_management():
+    resp = require_admin_or_manager()
+    if resp:
+        return resp
+    db = get_db()
+    if has_permission(db, session.get("role"), "employees_checklist"):
+        return None
+    flash("You don't have permission to manage this employee's checklist.", "error")
+    return redirect(url_for("admin_dashboard"))
+
+
+def require_checklist_actions(employee_id):
+    resp = require_admin_or_manager()
+    if resp:
+        return resp
+    db = get_db()
+    role = session.get("role")
+    if role == "Admin":
+        return None
+    if manager_can_manage_employee_checklist(db, employee_id) and has_permission(
+        db, role, "employees_checklist_actions"
+    ):
+        return None
+    flash("You don't have permission to complete checklist items for this employee.", "error")
+    return redirect(url_for("admin_dashboard"))
+
+
+def employee_checklist_management_url(employee_id):
+    if manager_can_manage_employee_checklist(get_db(), employee_id):
+        return url_for("manager_employee_checklist", employee_id=employee_id)
+    return url_for("employee_profile_admin", employee_id=employee_id)
+
+
 @app.context_processor
 def inject_permission_helper():
     def can(permission):
@@ -522,7 +577,26 @@ def inject_permission_helper():
     def is_admin_side_role(role):
         return role in get_admin_side_roles(get_db())
 
-    return {"can": can, "is_admin_side_role": is_admin_side_role}
+    def has_assigned_checklists():
+        if "user_id" not in session:
+            return False
+        role = session.get("role")
+        if role != "Manager" and role not in get_custom_role_names(get_db()):
+            return False
+        return get_db().execute(
+            """SELECT 1
+               FROM checklist_manager_assignments a
+               JOIN employees e ON e.id = a.manager_id
+               WHERE a.manager_id = ? AND e.role = ? AND e.status = 'Active'
+               LIMIT 1""",
+            (session["user_id"], role),
+        ).fetchone() is not None
+
+    return {
+        "can": can,
+        "is_admin_side_role": is_admin_side_role,
+        "has_assigned_checklists": has_assigned_checklists,
+    }
 
 
 def current_employee(db):
@@ -997,6 +1071,198 @@ def admin_dashboard():
     )
 
 
+@app.route("/manager/team")
+def manager_team():
+    resp = require_login()
+    if resp:
+        return resp
+    role = session.get("role")
+    if role != "Manager" and role not in get_custom_role_names(get_db()):
+        return redirect(url_for("admin_dashboard"))
+
+    db = get_db()
+    templates = db.execute(
+        """SELECT t.id, t.name
+           FROM checklist_manager_assignments a
+           JOIN onboarding_templates t ON t.id = a.template_id
+           WHERE a.manager_id = ?
+           ORDER BY t.name""",
+        (session["user_id"],),
+    ).fetchall()
+    teams = []
+    for template in templates:
+        employees = db.execute(
+            """SELECT id, name, job_title, department, status, hire_date
+               FROM employees
+               WHERE onboarding_template_id = ?
+               ORDER BY name""",
+            (template["id"],),
+        ).fetchall()
+        rows = []
+        for employee in employees:
+            _, _, _, onboarding_pct = onboarding_progress(db, employee["id"])
+            rows.append({"employee": employee, "onboarding_pct": onboarding_pct})
+        teams.append({"template": template, "rows": rows})
+
+    return render_template(
+        "manager_team.html",
+        teams=teams,
+        can_edit_checklists=has_permission(db, session.get("role"), "employees_checklist"),
+        can_complete_checklists=has_permission(
+            db, session.get("role"), "employees_checklist_actions"
+        ),
+    )
+
+
+@app.route("/manager/team/employees/<int:employee_id>/checklist")
+def manager_employee_checklist(employee_id):
+    resp = require_login()
+    if resp:
+        return resp
+    db = get_db()
+    if not manager_can_manage_employee_checklist(db, employee_id):
+        flash("You can only manage employees assigned to your checklists.", "error")
+        return redirect(url_for("manager_team"))
+
+    employee = db.execute(
+        """SELECT e.id, e.name, e.job_title, e.department, e.status, e.hire_date,
+                  t.name AS checklist_name
+           FROM employees e
+           JOIN onboarding_templates t ON t.id = e.onboarding_template_id
+           WHERE e.id = ?""",
+        (employee_id,),
+    ).fetchone()
+    steps, steps_done, steps_total, onboarding_pct = onboarding_progress(db, employee_id)
+    uploads = db.execute(
+        "SELECT * FROM employee_uploads WHERE employee_id = ? ORDER BY uploaded_at DESC",
+        (employee_id,),
+    ).fetchall()
+    step_uploads = {
+        upload["onboarding_step_id"]: upload
+        for upload in uploads
+        if upload["onboarding_step_id"]
+    }
+
+    return render_template(
+        "manager_employee_checklist.html",
+        employee=employee,
+        steps=steps,
+        steps_done=steps_done,
+        steps_total=steps_total,
+        onboarding_pct=onboarding_pct,
+        step_uploads=step_uploads,
+        uploads=uploads,
+        can_edit_checklists=has_permission(db, session.get("role"), "employees_checklist"),
+        can_complete_checklists=has_permission(
+            db, session.get("role"), "employees_checklist_actions"
+        ),
+    )
+
+
+@app.route(
+    "/manager/team/employees/<int:employee_id>/steps/<int:step_id>/complete",
+    methods=["POST"],
+)
+def manager_complete_checklist_task(employee_id, step_id):
+    resp = require_checklist_actions(employee_id)
+    if resp:
+        return resp
+
+    db = get_db()
+    step = db.execute(
+        """SELECT id, step_type, completed_at FROM onboarding_steps
+           WHERE id = ? AND employee_id = ?""",
+        (step_id, employee_id),
+    ).fetchone()
+    if step is None or step["step_type"] != "task":
+        flash("That checklist task is no longer available.", "error")
+    elif not step["completed_at"]:
+        db.execute(
+            "UPDATE onboarding_steps SET completed_at = ? WHERE id = ?",
+            (datetime.utcnow().isoformat(timespec="seconds"), step_id),
+        )
+        db.commit()
+        flash("Task marked complete for the employee.", "success")
+    return redirect(employee_checklist_management_url(employee_id))
+
+
+@app.route(
+    "/manager/team/employees/<int:employee_id>/steps/<int:step_id>/upload",
+    methods=["POST"],
+)
+def manager_upload_checklist_document(employee_id, step_id):
+    resp = require_checklist_actions(employee_id)
+    if resp:
+        return resp
+
+    db = get_db()
+    step = db.execute(
+        """SELECT id, step_name, step_type, completed_at FROM onboarding_steps
+           WHERE id = ? AND employee_id = ?""",
+        (step_id, employee_id),
+    ).fetchone()
+    if step is None or step["step_type"] not in ("upload", "document") or step["completed_at"]:
+        flash("That upload request is no longer available.", "error")
+        return redirect(employee_checklist_management_url(employee_id))
+
+    file = request.files.get("upload_file")
+    if not file or not file.filename:
+        flash("Please choose a file to upload.", "error")
+        return redirect(employee_checklist_management_url(employee_id))
+    if not allowed_file(file.filename):
+        flash("Unsupported file type. Allowed: PDF, Word, text, PNG, JPG.", "error")
+        return redirect(employee_checklist_management_url(employee_id))
+
+    ext = file.filename.rsplit(".", 1)[1].lower()
+    stored_name = f"{secrets.token_hex(8)}.{ext}"
+    file.save(os.path.join(EMPLOYEE_UPLOAD_FOLDER, stored_name))
+    db.execute(
+        """INSERT INTO employee_uploads (employee_id, label, file_path, onboarding_step_id)
+           VALUES (?, ?, ?, ?)""",
+        (employee_id, step["step_name"], stored_name, step_id),
+    )
+    db.execute(
+        "UPDATE onboarding_steps SET completed_at = ? WHERE id = ?",
+        (datetime.utcnow().isoformat(timespec="seconds"), step_id),
+    )
+    db.commit()
+    if step["step_type"] == "document":
+        flash("Signed document scan uploaded and checklist step completed.", "success")
+    else:
+        flash("Document uploaded and checklist step completed.", "success")
+    return redirect(employee_checklist_management_url(employee_id))
+
+
+@app.route("/manager/team/employees/<int:employee_id>/uploads", methods=["POST"])
+def manager_upload_employee_document(employee_id):
+    resp = require_checklist_actions(employee_id)
+    if resp:
+        return resp
+
+    label = request.form.get("label", "").strip()
+    file = request.files.get("upload_file")
+    if not label or not file or not file.filename:
+        flash("Please provide a document name and choose a file.", "error")
+        return redirect(employee_checklist_management_url(employee_id))
+    if not allowed_file(file.filename):
+        flash("Unsupported file type. Allowed: PDF, Word, text, PNG, JPG.", "error")
+        return redirect(employee_checklist_management_url(employee_id))
+
+    ext = file.filename.rsplit(".", 1)[1].lower()
+    stored_name = f"{secrets.token_hex(8)}.{ext}"
+    file.save(os.path.join(EMPLOYEE_UPLOAD_FOLDER, stored_name))
+
+    db = get_db()
+    db.execute(
+        """INSERT INTO employee_uploads (employee_id, label, file_path)
+           VALUES (?, ?, ?)""",
+        (employee_id, label, stored_name),
+    )
+    db.commit()
+    flash("Document uploaded to the employee's file.", "success")
+    return redirect(employee_checklist_management_url(employee_id))
+
+
 @app.route("/admin/dashboard/alert-threshold", methods=["POST"])
 def update_stuck_onboarding_threshold():
     resp = require_admin_or_manager()
@@ -1110,6 +1376,11 @@ def employee_profile_admin(employee_id):
         "SELECT * FROM employee_uploads WHERE employee_id = ? ORDER BY uploaded_at DESC",
         (employee_id,),
     ).fetchall()
+    step_uploads = {
+        upload["onboarding_step_id"]: upload
+        for upload in uploads
+        if upload["onboarding_step_id"]
+    }
     wage_notices = db.execute(
         "SELECT * FROM wage_notices WHERE employee_id = ? ORDER BY created_at DESC",
         (employee_id,),
@@ -1135,6 +1406,7 @@ def employee_profile_admin(employee_id):
         signatures=signatures,
         notes=notes,
         uploads=uploads,
+        step_uploads=step_uploads,
         wage_notices=wage_notices,
         onboarding_link=onboarding_link,
         onboarding_template=onboarding_template,
@@ -1143,7 +1415,7 @@ def employee_profile_admin(employee_id):
 
 @app.route("/admin/employees/checklist-steps/<int:step_id>/delete", methods=["POST"])
 def delete_employee_onboarding_step(step_id):
-    resp = require_permission("employees_checklist")
+    resp = require_admin_or_manager()
     if resp:
         return resp
 
@@ -1154,6 +1426,9 @@ def delete_employee_onboarding_step(step_id):
         return redirect(url_for("admin_dashboard"))
 
     employee_id = step["employee_id"]
+    resp = require_checklist_management()
+    if resp:
+        return resp
     # A file the employee already uploaded for this step shouldn't vanish —
     # just detach it from the step being removed; it stays visible under
     # their own "My Documents" list.
@@ -1164,6 +1439,8 @@ def delete_employee_onboarding_step(step_id):
     db.execute("DELETE FROM onboarding_steps WHERE id = ?", (step_id,))
     db.commit()
     flash(f'Removed "{step["step_name"]}" from the checklist.', "success")
+    if manager_can_manage_employee_checklist(db, employee_id):
+        return redirect(url_for("manager_employee_checklist", employee_id=employee_id))
     return redirect(url_for("employee_profile_admin", employee_id=employee_id))
 
 
@@ -1414,7 +1691,7 @@ def delete_note(employee_id, note_id):
 
 @app.route("/admin/employees/<int:employee_id>/request-upload", methods=["POST"])
 def request_employee_upload(employee_id):
-    resp = require_permission("employees_checklist")
+    resp = require_checklist_management()
     if resp:
         return resp
 
@@ -1437,6 +1714,8 @@ def request_employee_upload(employee_id):
     db.commit()
 
     flash("Document upload requested — it now appears on their checklist.", "success")
+    if manager_can_manage_employee_checklist(db, employee_id):
+        return redirect(url_for("manager_employee_checklist", employee_id=employee_id))
     return redirect(url_for("employee_profile_admin", employee_id=employee_id))
 
 
@@ -1521,6 +1800,19 @@ def employee_dashboard():
              )""",
         (employee["id"],),
     ).fetchall()
+    pending_docs = [
+        document
+        for document in pending_docs
+        if not db.execute(
+            """SELECT 1
+               FROM onboarding_steps s
+               JOIN employee_uploads u ON u.onboarding_step_id = s.id
+               WHERE s.employee_id = ? AND s.step_type = 'document'
+                 AND s.related_id = ? AND s.completed_at IS NOT NULL
+               LIMIT 1""",
+            (employee["id"], document["id"]),
+        ).fetchone()
+    ]
     pending_wage_notices = db.execute(
         "SELECT * FROM wage_notices WHERE employee_id = ? AND status = 'pending' ORDER BY created_at",
         (employee["id"],),
@@ -4666,7 +4958,12 @@ def onboarding_templates_list():
 
     db = get_db()
     templates = db.execute(
-        "SELECT * FROM onboarding_templates ORDER BY name"
+        """SELECT t.*, a.manager_id AS manager_id,
+                  e.name AS manager_name, e.status AS manager_status
+           FROM onboarding_templates t
+           LEFT JOIN checklist_manager_assignments a ON a.template_id = t.id
+           LEFT JOIN employees e ON e.id = a.manager_id
+           ORDER BY t.name"""
     ).fetchall()
     template_rows = []
     for t in templates:
@@ -4678,7 +4975,75 @@ def onboarding_templates_list():
         ).fetchone()[0]
         template_rows.append({"template": t, "item_count": item_count, "employee_count": employee_count})
 
-    return render_template("onboarding_templates_list.html", template_rows=template_rows)
+    eligible_roles = ("Manager", *get_custom_role_names(db))
+    role_placeholders = ", ".join("?" for _ in eligible_roles)
+    managers = db.execute(
+        f"""SELECT id, name, role, status FROM employees
+            WHERE role IN ({role_placeholders}) AND status = 'Active'
+            ORDER BY name""",
+        eligible_roles,
+    ).fetchall()
+    return render_template(
+        "onboarding_templates_list.html",
+        template_rows=template_rows,
+        managers=managers,
+    )
+
+
+@app.route(
+    "/admin/settings/onboarding-templates/<int:template_id>/manager",
+    methods=["POST"],
+)
+def assign_checklist_manager(template_id):
+    resp = require_admin()
+    if resp:
+        return resp
+
+    db = get_db()
+    template = db.execute(
+        "SELECT id FROM onboarding_templates WHERE id = ?", (template_id,)
+    ).fetchone()
+    if template is None:
+        flash("Onboarding checklist not found.", "error")
+        return redirect(url_for("onboarding_templates_list"))
+
+    manager_id = request.form.get("manager_id", "").strip()
+    if not manager_id:
+        db.execute(
+            "DELETE FROM checklist_manager_assignments WHERE template_id = ?",
+            (template_id,),
+        )
+        db.commit()
+        flash("Checklist manager assignment removed.", "success")
+        return redirect(url_for("onboarding_templates_list"))
+    try:
+        manager_id = int(manager_id)
+    except ValueError:
+        flash("Select a valid manager.", "error")
+        return redirect(url_for("onboarding_templates_list"))
+
+    eligible_roles = ("Manager", *get_custom_role_names(db))
+    role_placeholders = ", ".join("?" for _ in eligible_roles)
+    manager = db.execute(
+        f"""SELECT id FROM employees
+            WHERE id = ? AND role IN ({role_placeholders}) AND status = 'Active'""",
+        (manager_id, *eligible_roles),
+    ).fetchone()
+    if manager is None:
+        flash("Select an active Manager or custom access-level employee.", "error")
+        return redirect(url_for("onboarding_templates_list"))
+
+    db.execute(
+        """INSERT INTO checklist_manager_assignments (template_id, manager_id)
+           VALUES (?, ?)
+           ON CONFLICT(template_id) DO UPDATE SET
+               manager_id = excluded.manager_id,
+               assigned_at = datetime('now')""",
+        (template_id, manager_id),
+    )
+    db.commit()
+    flash("Checklist manager assigned.", "success")
+    return redirect(url_for("onboarding_templates_list"))
 
 
 @app.route("/admin/settings/onboarding-templates/create", methods=["GET", "POST"])

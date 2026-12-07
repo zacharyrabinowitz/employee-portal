@@ -4,7 +4,7 @@
 <div class="page-header">
   <div>
     <h1>Onboarding Checklists</h1>
-    <p class="page-subtitle">Custom checklists for different jobs — pick one when adding a new employee.</p>
+    <p class="page-subtitle">Custom checklists for different jobs — pick one when adding a new employee, then optionally assign a manager to support employees using it.</p>
   </div>
   <div class="btn-row">
     {% if can('checklists_templates') %}
@@ -20,8 +20,27 @@
       <div class="list-item-info">
         <strong>{{ row.template.name }}</strong>
         <span>{{ row.item_count }} item(s) · {{ row.employee_count }} employee(s) using this checklist</span>
+        {% if row.template.manager_name %}
+        <span>Assigned lead: {{ row.template.manager_name }}{% if row.template.manager_status != 'Active' %} ({{ row.template.manager_status }}){% endif %}</span>
+        {% else %}
+        <span>No lead assigned</span>
+        {% endif %}
       </div>
-      <a class="btn btn-secondary btn-small" href="{{ url_for('onboarding_template_detail', template_id=row.template.id) }}">Manage</a>
+      <div>
+        {% if session.get('role') == 'Admin' %}
+        <form method="post" action="{{ url_for('assign_checklist_manager', template_id=row.template.id) }}" class="btn-row" style="align-items:center; margin-bottom:0.5rem;">
+          <label for="manager_{{ row.template.id }}">Assigned lead</label>
+          <select id="manager_{{ row.template.id }}" name="manager_id" style="min-width:180px;">
+            <option value="">No lead</option>
+            {% for manager in managers %}
+            <option value="{{ manager.id }}" {% if row.template.manager_id == manager.id %}selected{% endif %}>{{ manager.name }} ({{ manager.role }})</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-secondary btn-small">Save</button>
+        </form>
+        {% endif %}
+        <a class="btn btn-secondary btn-small" href="{{ url_for('onboarding_template_detail', template_id=row.template.id) }}">Manage Checklist</a>
+      </div>
     </div>
   {% else %}
     <p class="empty-state">No onboarding checklists yet. Standard onboarding items (handbook, onboarding-required training) still apply to everyone regardless.</p>
