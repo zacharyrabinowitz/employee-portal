@@ -1520,6 +1520,13 @@ def edit_employee(employee_id):
         job_title = request.form.get("job_title", "").strip()
         department = request.form.get("department", "").strip()
         hire_date = request.form.get("hire_date", "").strip()
+        phone = request.form.get("phone", employee["phone"] or "").strip()
+        emergency_contact_name = request.form.get(
+            "emergency_contact_name", employee["emergency_contact_name"] or ""
+        ).strip()
+        emergency_contact_phone = request.form.get(
+            "emergency_contact_phone", employee["emergency_contact_phone"] or ""
+        ).strip()
         status = request.form.get("status", employee["status"])
         date_of_birth = request.form.get("date_of_birth", "").strip()
         template_id = request.form.get("onboarding_template_id") or None
@@ -1552,10 +1559,12 @@ def edit_employee(employee_id):
         db.execute(
             """UPDATE employees SET name = ?, email = ?, username = ?, role = ?, job_title = ?,
                department = ?, hire_date = ?, status = ?, date_of_birth = ?,
-               password_hash = ?, onboarding_template_id = ? WHERE id = ?""",
+               password_hash = ?, onboarding_template_id = ?, phone = ?,
+               emergency_contact_name = ?, emergency_contact_phone = ? WHERE id = ?""",
             (
                 name, email, username, role, job_title, department, hire_date, status,
-                date_of_birth or None, password_hash, template_id, employee_id,
+                date_of_birth or None, password_hash, template_id, phone,
+                emergency_contact_name, emergency_contact_phone, employee_id,
             ),
         )
 
