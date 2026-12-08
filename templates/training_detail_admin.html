@@ -78,16 +78,16 @@
               <span class="badge badge-muted">{{ slide.elements|length }} element(s)</span>
             </div>
           {% endif %}
-          {% if slide.media_kind or slide.image_path %}
             {% if can('training_slides') %}
             <form method="post" action="{{ url_for('update_training_slide_caption', slide_id=slide.id) }}" class="caption-form">
-              <textarea name="caption" placeholder="Add a caption for this slide (optional)">{{ slide.caption or '' }}</textarea>
-              <button type="submit" class="btn btn-secondary btn-small">Save</button>
+              <label for="caption-{{ slide.id }}">Slide {{ loop.index }} caption</label>
+              <textarea id="caption-{{ slide.id }}" name="caption" maxlength="4000" data-caption-editor placeholder="Add a caption for this slide (optional)">{{ slide.caption or '' }}</textarea>
+              {% if slide.rich_caption is not none %}<template class="caption-initial">{{ slide.rich_caption | slide_rich_text }}</template>{% endif %}
+              <button type="submit" class="btn btn-secondary btn-small">Save Caption</button>
             </form>
             {% elif slide.caption %}
-              <p class="form-hint" style="padding:0 0.75rem;">{{ slide.caption }}</p>
+              <div class="slide-caption" style="padding:0 0.75rem;">{% if slide.rich_caption is not none %}{{ slide.rich_caption | slide_rich_text }}{% else %}{{ slide.caption }}{% endif %}</div>
             {% endif %}
-          {% endif %}
           {% if can('training_slides') %}
           <form method="post" action="{{ url_for('delete_training_slide', slide_id=slide.id) }}" onsubmit="return confirm('Remove this slide?');" style="padding:0 0.75rem 0.75rem;">
             <a class="btn btn-secondary btn-small" href="{{ url_for('slide_editor', slide_id=slide.id) }}" style="width:100%; margin-bottom:0.4rem;">Edit (Advanced)</a>
@@ -121,7 +121,7 @@
         </div>
         <div class="form-group">
           <label for="video_caption">Caption (optional)</label>
-          <input type="text" id="video_caption" name="caption" placeholder="What this video covers...">
+          <textarea id="video_caption" name="caption" maxlength="4000" data-caption-editor placeholder="What this video covers..."></textarea>
         </div>
         <button type="submit" class="btn btn-secondary btn-small">Add Video Link</button>
       </form>

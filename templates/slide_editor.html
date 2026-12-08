@@ -33,7 +33,7 @@
                 <img src="{{ url_for('slide_element_media', element_id=el.id) if el.media_mimetype else url_for('training_slide_file', filename=el.content) }}" alt="" draggable="false">
               </div>
             {% else %}
-              <div class="slide-el slide-el-text" style="left:{{ el.pos_x }}%; top:{{ el.pos_y }}%; width:{{ el.width }}%; height:{{ el.height }}%; font-size:{{ (el.font_size / 4)|round(1) }}px; color:{{ el.color }}; font-weight:{{ 'bold' if el.bold else 'normal' }}; text-align:{{ el.align }};">{{ el.content }}</div>
+              <div class="slide-el slide-el-text" style="left:{{ el.pos_x }}%; top:{{ el.pos_y }}%; width:{{ el.width }}%; height:{{ el.height }}%; font-size:{{ (el.font_size / 4)|round(1) }}px; color:{{ el.color }}; font-weight:{{ 'bold' if el.bold else 'normal' }}; text-align:{{ el.align }};">{% if el.rich_content is not none %}{{ el.rich_content | slide_rich_text }}{% else %}{{ el.content }}{% endif %}</div>
             {% endif %}
           {% endfor %}
         {% elif s.image_path %}
@@ -91,11 +91,11 @@
           <div class="canvas-el canvas-el-text" data-element-id="{{ el.id }}" data-type="text"
                data-pos-x="{{ el.pos_x }}" data-pos-y="{{ el.pos_y }}" data-width="{{ el.width }}" data-height="{{ el.height }}" data-z-index="{{ el.z_index }}"
                data-font-size="{{ el.font_size }}" data-color="{{ el.color }}" data-bold="{{ el.bold }}" data-align="{{ el.align }}"
-               style="left:{{ el.pos_x }}%; top:{{ el.pos_y }}%; width:{{ el.width }}%; height:{{ el.height }}%; z-index:{{ el.z_index }}; font-size:{{ el.font_size }}px; color:{{ el.color }}; font-weight:{{ 'bold' if el.bold else 'normal' }}; text-align:{{ el.align }};"><span class="el-text-content">{{ el.content }}</span><span class="resize-handle"></span></div>
+               style="left:{{ el.pos_x }}%; top:{{ el.pos_y }}%; width:{{ el.width }}%; height:{{ el.height }}%; z-index:{{ el.z_index }}; font-size:{{ el.font_size }}px; color:{{ el.color }}; font-weight:{{ 'bold' if el.bold else 'normal' }}; text-align:{{ el.align }};"><div class="el-text-content">{% if el.rich_content is not none %}{{ el.rich_content | slide_rich_text }}{% else %}{{ el.content }}{% endif %}</div><span class="resize-handle"></span></div>
           {% endif %}
         {% endfor %}
       </div>
-      <p class="form-hint">Click text once to select it, click again (or double-click) to type right on the slide. Drag an element to move it, drag its bottom-right corner to resize. Font size/color/bold/alignment are in the panel on the right.</p>
+      <p class="form-hint">Select a text box and edit it in the formatting panel. Drag a box to move it or drag its bottom-right corner to resize it.</p>
     </div>
 
     <div class="slide-editor-panel">
@@ -103,8 +103,17 @@
       <p class="empty-state" id="noSelectionMsg">Click an element on the slide to edit it.</p>
       <div id="elementProps" style="display:none;">
         <div class="form-group" id="textContentGroup">
-          <label for="elText">Text</label>
-          <textarea id="elText" class="textarea-caption-inline"></textarea>
+          <label id="elTextLabel">Text</label>
+          <div class="rich-text-toolbar" role="toolbar" aria-label="Text formatting">
+            <button type="button" class="btn btn-secondary btn-small rich-command" data-command="bold" title="Bold"><strong>B</strong></button>
+            <button type="button" class="btn btn-secondary btn-small rich-command" data-command="italic" title="Italic"><em>I</em></button>
+            <button type="button" class="btn btn-secondary btn-small rich-command" data-command="underline" title="Underline"><u>U</u></button>
+            <button type="button" class="btn btn-secondary btn-small rich-command" data-command="insertUnorderedList" title="Bulleted list">Bullets</button>
+            <button type="button" class="btn btn-secondary btn-small rich-command" data-command="insertOrderedList" title="Numbered list">Numbered</button>
+            <button type="button" class="btn btn-secondary btn-small rich-command" data-command="removeFormat" title="Remove formatting">Clear formatting</button>
+          </div>
+          <div id="elText" class="rich-text-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="elTextLabel"></div>
+          <p class="form-hint">Select text to format it. Press Enter for a new line. Changes save automatically.</p>
         </div>
         <div class="form-group" id="fontSizeGroup">
           <label for="elFontSize">Font size (px)</label>

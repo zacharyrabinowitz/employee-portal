@@ -1,28 +1,28 @@
 {% if slides %}
 <div class="slideshow" id="slideshow">
+  <div class="slideshow-view-controls">
+    <button type="button" class="btn btn-secondary btn-small" id="slideshowExpand" aria-pressed="false">Expand slides</button>
+  </div>
   <div class="slideshow-viewport">
     {% for slide in slides %}
     <div class="slide{{ ' active' if loop.first else '' }}">
       {% if slide.media_kind == 'video_link' %}
         <div class="video-embed-wrap">
-          <iframe src="{{ slide.video_url }}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+          <iframe src="{{ slide.video_url }}" title="Training video for slide {{ loop.index }}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
         </div>
-        {% if slide.caption %}<p class="slide-caption">{{ slide.caption }}</p>{% endif %}
       {% elif slide.media_kind == 'video' %}
-        <video controls style="max-width:100%; max-height:50vh; border-radius:6px;">
+        <video controls playsinline style="max-width:100%; max-height:50vh; border-radius:6px;">
           <source src="{{ url_for('training_slide_media', slide_id=slide.id) }}" type="{{ slide.media_mimetype }}">
           Your browser doesn't support embedded video.
         </video>
-        {% if slide.caption %}<p class="slide-caption">{{ slide.caption }}</p>{% endif %}
       {% elif slide.media_kind == 'image' %}
         <img src="{{ url_for('training_slide_media', slide_id=slide.id) }}" alt="Slide {{ loop.index }}">
-        {% if slide.caption %}<p class="slide-caption">{{ slide.caption }}</p>{% endif %}
       {% elif slide.elements %}
         <div class="slide-canvas" style="background-color: {{ slide.background_color or '#ffffff' }};">
           {% for el in slide.elements %}
             {% if el.element_type == 'video' %}
               <div class="slide-el" style="left:{{ el.pos_x }}%; top:{{ el.pos_y }}%; width:{{ el.width }}%; height:{{ el.height }}%; z-index:{{ el.z_index }};">
-                <video controls style="width:100%; height:100%;">
+                <video controls playsinline style="width:100%; height:100%;">
                   <source src="{{ url_for('slide_element_media', element_id=el.id) }}" type="{{ el.media_mimetype }}">
                 </video>
               </div>
@@ -31,15 +31,26 @@
                 <img src="{{ url_for('slide_element_media', element_id=el.id) if el.media_mimetype else url_for('training_slide_file', filename=el.content) }}" alt="">
               </div>
             {% else %}
-              <div class="slide-el slide-el-text" style="left:{{ el.pos_x }}%; top:{{ el.pos_y }}%; width:{{ el.width }}%; height:{{ el.height }}%; z-index:{{ el.z_index }}; font-size:{{ el.font_size }}px; color:{{ el.color }}; font-weight:{{ 'bold' if el.bold else 'normal' }}; text-align:{{ el.align }};">{{ el.content }}</div>
+              <div class="slide-el slide-el-text" style="left:{{ el.pos_x }}%; top:{{ el.pos_y }}%; width:{{ el.width }}%; height:{{ el.height }}%; z-index:{{ el.z_index }}; font-size:{{ el.font_size }}px; --slide-font-size:{{ el.font_size }}; color:{{ el.color }}; font-weight:{{ 'bold' if el.bold else 'normal' }}; text-align:{{ el.align }};">{% if el.rich_content is not none %}{{ el.rich_content | slide_rich_text }}{% else %}{{ el.content }}{% endif %}</div>
             {% endif %}
           {% endfor %}
         </div>
+        {% set text_elements = slide.elements | selectattr('element_type', 'equalto', 'text') | list %}
+        {% if text_elements %}
+        <details class="slide-text-alternative">
+          <summary>Read slide text</summary>
+          {% for el in text_elements %}
+          <div class="slide-reading-text">{% if el.rich_content is not none %}{{ el.rich_content | slide_rich_text }}{% else %}{{ el.content }}{% endif %}</div>
+          {% endfor %}
+        </details>
+        {% endif %}
       {% elif slide.image_path %}
         <img src="{{ url_for('training_slide_file', filename=slide.image_path) }}" alt="Slide {{ loop.index }}">
-        {% if slide.caption %}<p class="slide-caption">{{ slide.caption }}</p>{% endif %}
       {% else %}
         <div class="slide-canvas" style="background-color: {{ slide.background_color or '#ffffff' }};"></div>
+      {% endif %}
+      {% if slide.caption %}
+      <div class="slide-caption">{% if slide.rich_caption is not none %}{{ slide.rich_caption | slide_rich_text }}{% else %}{{ slide.caption }}{% endif %}</div>
       {% endif %}
     </div>
     {% endfor %}
@@ -52,7 +63,7 @@
   </div>
   <div class="slideshow-dots">
     {% for slide in slides %}
-      <span class="dot{{ ' active' if loop.first else '' }}" onclick="slideshowGoTo({{ loop.index0 }})"></span>
+      <button type="button" class="dot{{ ' active' if loop.first else '' }}" onclick="slideshowGoTo({{ loop.index0 }})" aria-label="Go to slide {{ loop.index }}" {{ 'aria-current=true' if loop.first else '' }}></button>
     {% endfor %}
   </div>
   {% endif %}
@@ -64,6 +75,24 @@
   var slides = root.querySelectorAll('.slide');
   var dots = root.querySelectorAll('.dot');
   var counter = document.getElementById('slideshowCurrent');
+  var expandButton = document.getElementById('slideshowExpand');
+
+  function setExpanded(expanded) {
+    root.classList.toggle('slideshow-expanded', expanded);
+    document.body.classList.toggle('slideshow-open', expanded);
+    expandButton.setAttribute('aria-pressed', expanded ? 'true' : 'false');
+    expandButton.textContent = expanded ? 'Close expanded view' : 'Expand slides';
+  }
+
+  expandButton.addEventListener('click', function () {
+    setExpanded(!root.classList.contains('slideshow-expanded'));
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && root.classList.contains('slideshow-expanded')) {
+      setExpanded(false);
+      expandButton.focus();
+    }
+  });
 
   window.slideshowChange = function (delta) {
     slideshowGoTo(current + delta);
@@ -73,10 +102,16 @@
     if (index < 0) index = slides.length - 1;
     if (index >= slides.length) index = 0;
     slides[current].classList.remove('active');
-    if (dots.length) dots[current].classList.remove('active');
+    if (dots.length) {
+      dots[current].classList.remove('active');
+      dots[current].removeAttribute('aria-current');
+    }
     current = index;
     slides[current].classList.add('active');
-    if (dots.length) dots[current].classList.add('active');
+    if (dots.length) {
+      dots[current].classList.add('active');
+      dots[current].setAttribute('aria-current', 'true');
+    }
     if (counter) counter.textContent = current + 1;
   };
 })();

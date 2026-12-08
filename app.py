@@ -16,7 +16,9 @@ import zipfile
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import bleach
 import migrate as db_migrate
+from markupsafe import Markup
 
 from flask import (
     Flask,
@@ -83,6 +85,13 @@ def to_eastern(value, fmt="%b %d, %Y %I:%M %p %Z"):
 
 app.jinja_env.filters["eastern"] = to_eastern
 
+SLIDE_TEXT_TAGS = ("b", "strong", "i", "em", "u", "br", "p", "div", "ul", "ol", "li")
+
+
+@app.template_filter("slide_rich_text")
+def slide_rich_text(value):
+    return Markup(bleach.clean(value or "", tags=SLIDE_TEXT_TAGS, attributes={}, strip=True))
+
 ADMIN_ROLES = ("Admin", "Manager")
 
 
@@ -103,12 +112,26 @@ def guess_mimetype(filename, fallback=None):
     return mimetypes.guess_type(filename)[0] or fallback or "application/octet-stream"
 
 
-def save_slides(db, module_id, files, captions=None):
+def caption_values(caption, rich_caption=None):
+    caption = caption.strip()
+    if len(caption) > 4000 or (rich_caption is not None and len(rich_caption) > 40000):
+        raise ValueError("Caption is too long. Use at most 4,000 characters.")
+    if not caption or rich_caption is None:
+        return caption or None, None
+    return caption, bleach.clean(rich_caption, tags=SLIDE_TEXT_TAGS, attributes={}, strip=True)
+
+
+def save_slides(db, module_id, files, captions=None, rich_captions=None):
     """Save uploaded image/video files as slides for a training module, storing the
     bytes directly in the database (not on disk) so they survive on hosts with an
     ephemeral filesystem. `captions`, if given, is matched to `files` by position.
     Returns count added."""
     captions = captions or []
+    rich_captions = rich_captions or []
+    values = [
+        caption_values(caption, rich_captions[i] if i < len(rich_captions) else None)
+        for i, caption in enumerate(captions)
+    ]
     max_order = db.execute(
         "SELECT COALESCE(MAX(sort_order), -1) FROM training_slides WHERE module_id = ?",
         (module_id,),
@@ -125,12 +148,12 @@ def save_slides(db, module_id, files, captions=None):
         max_order += 1
         mimetype = f.mimetype or guess_mimetype(f.filename)
         kind = media_kind_for(f.filename)
-        caption = captions[i].strip() if i < len(captions) and captions[i].strip() else None
+        caption, rich_caption = values[i] if i < len(values) else (None, None)
         db.execute(
             """INSERT INTO training_slides
-               (module_id, image_path, caption, sort_order, media_data, media_mimetype, media_kind)
-               VALUES (?, '', ?, ?, ?, ?, ?)""",
-            (module_id, caption, max_order, data, mimetype, kind),
+               (module_id, image_path, caption, rich_caption, sort_order, media_data, media_mimetype, media_kind)
+               VALUES (?, '', ?, ?, ?, ?, ?, ?)""",
+            (module_id, caption, rich_caption, max_order, data, mimetype, kind),
         )
         added += 1
     return added
@@ -2760,9 +2783,15 @@ def add_training_module():
             (title, description, content, is_onboarding),
         )
         new_id = cur.lastrowid
-        save_slides(
-            db, new_id, request.files.getlist("slides"), request.form.getlist("slide_captions")
-        )
+        try:
+            save_slides(
+                db, new_id, request.files.getlist("slides"), request.form.getlist("slide_captions"),
+                request.form.getlist("slide_rich_captions"),
+            )
+        except ValueError as exc:
+            db.rollback()
+            flash(str(exc), "error")
+            return render_template("add_training.html")
 
         if is_onboarding:
             employees = db.execute("SELECT id FROM employees WHERE role = 'Employee'").fetchall()
@@ -2913,9 +2942,14 @@ def add_training_slides(module_id):
         flash("Training module not found.", "error")
         return redirect(url_for("admin_training"))
 
-    added = save_slides(
-        db, module_id, request.files.getlist("slides"), request.form.getlist("slide_captions")
-    )
+    try:
+        added = save_slides(
+            db, module_id, request.files.getlist("slides"), request.form.getlist("slide_captions"),
+            request.form.getlist("slide_rich_captions"),
+        )
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("training_detail_admin", module_id=module_id) + "#slides")
     db.commit()
 
     if added:
@@ -2939,7 +2973,11 @@ def add_slide_video_link(module_id):
         return redirect(url_for("admin_training"))
 
     video_url = request.form.get("video_url", "").strip()
-    caption = request.form.get("caption", "").strip() or None
+    try:
+        caption, rich_caption = caption_values(request.form.get("caption", ""), request.form.get("rich_caption"))
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("training_detail_admin", module_id=module_id) + "#slides")
     if not video_url.lower().startswith(("http://", "https://")):
         flash("Please paste a full video link (starting with https://).", "error")
         return redirect(url_for("training_detail_admin", module_id=module_id) + "#slides")
@@ -2950,9 +2988,9 @@ def add_slide_video_link(module_id):
         (module_id,),
     ).fetchone()[0]
     db.execute(
-        """INSERT INTO training_slides (module_id, image_path, caption, sort_order, media_kind, video_url)
-           VALUES (?, '', ?, ?, 'video_link', ?)""",
-        (module_id, caption, max_order + 1, embed_url),
+        """INSERT INTO training_slides (module_id, image_path, caption, rich_caption, sort_order, media_kind, video_url)
+           VALUES (?, '', ?, ?, ?, 'video_link', ?)""",
+        (module_id, caption, rich_caption, max_order + 1, embed_url),
     )
     db.commit()
     flash("Video link added — it'll play right on this page.", "success")
@@ -3007,8 +3045,15 @@ def update_training_slide_caption(slide_id):
         flash("Slide not found.", "error")
         return redirect(url_for("admin_training"))
 
-    caption = request.form.get("caption", "").strip()
-    db.execute("UPDATE training_slides SET caption = ? WHERE id = ?", (caption or None, slide_id))
+    try:
+        caption, rich_caption = caption_values(request.form.get("caption", ""), request.form.get("rich_caption"))
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("training_detail_admin", module_id=slide["module_id"]) + "#slides")
+    db.execute(
+        "UPDATE training_slides SET caption = ?, rich_caption = ? WHERE id = ?",
+        (caption, rich_caption, slide_id),
+    )
     db.commit()
 
     flash("Slide caption updated.", "success")
@@ -3105,18 +3150,20 @@ def duplicate_training_slide(slide_id):
 
     cur = db.execute(
         """INSERT INTO training_slides
-           (module_id, image_path, caption, background_color, sort_order,
-            media_data, media_mimetype, media_kind)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+           (module_id, image_path, caption, rich_caption, background_color, sort_order,
+            media_data, media_mimetype, media_kind, video_url)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             module_id,
             new_image_path,
             slide["caption"],
+            slide["rich_caption"],
             slide["background_color"],
             max_order + 1,
             slide["media_data"],
             slide["media_mimetype"],
             slide["media_kind"],
+            slide["video_url"],
         ),
     )
     new_slide_id = cur.lastrowid
@@ -3138,13 +3185,14 @@ def duplicate_training_slide(slide_id):
                 pass
         db.execute(
             """INSERT INTO slide_elements
-               (slide_id, element_type, content, pos_x, pos_y, width, height, z_index,
+               (slide_id, element_type, content, rich_content, pos_x, pos_y, width, height, z_index,
                 font_size, color, bold, align, media_data, media_mimetype)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 new_slide_id,
                 el["element_type"],
                 content,
+                el["rich_content"],
                 el["pos_x"],
                 el["pos_y"],
                 el["width"],
@@ -3316,6 +3364,19 @@ def update_slide_element(element_id):
 
     if "content" in data and element["element_type"] == "text":
         fields["content"] = str(data["content"])[:4000]
+        if "rich_content" not in data:
+            fields["rich_content"] = None
+
+    if "rich_content" in data and element["element_type"] == "text":
+        rich_content = data["rich_content"]
+        if not isinstance(rich_content, str) or len(rich_content) > 40000:
+            return {"error": "Formatted text is invalid or too long."}, 400
+        if "content" not in data or not isinstance(data["content"], str) or len(data["content"]) > 4000:
+            return {"error": "Text must be at most 4000 characters."}, 400
+        fields["content"] = data["content"]
+        fields["rich_content"] = bleach.clean(
+            rich_content, tags=SLIDE_TEXT_TAGS, attributes={}, strip=True
+        )
 
     if "font_size" in data:
         try:

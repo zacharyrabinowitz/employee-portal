@@ -85,7 +85,8 @@
   // ---------------- Selection / properties panel ----------------
 
   function selectElement(el) {
-    if (selected && selected !== el) stopEditingText(selected);
+    if (selected === el) return;
+    if (selected && selected.dataset.type === 'text') flushTextSave(selected);
     if (selected) selected.classList.remove('selected');
     selected = el;
     if (!selected) {
@@ -106,7 +107,7 @@
 
     if (isText) {
       var contentEl = selected.querySelector('.el-text-content');
-      panel.text.value = contentEl ? contentEl.textContent : '';
+      panel.text.innerHTML = contentEl ? contentEl.innerHTML : '';
       panel.fontSize.value = selected.dataset.fontSize || 18;
       panel.color.value = selected.dataset.color || '#1f2430';
       panel.bold.checked = selected.dataset.bold === '1';
@@ -137,32 +138,31 @@
   // editable box, so typing right there just works.
 
   function startEditingText(el) {
-    var content = el.querySelector('.el-text-content');
-    if (!content) return;
-    content.contentEditable = 'true';
-    content.style.userSelect = 'text';
-    el.classList.add('editing');
-    content.focus();
+    if (selected !== el) selectElement(el);
+    panel.text.focus();
     var range = document.createRange();
-    range.selectNodeContents(content);
+    range.selectNodeContents(panel.text);
     var sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
   }
 
-  function stopEditingText(el) {
-    var content = el.querySelector('.el-text-content');
-    if (!content || content.contentEditable !== 'true') return;
-    content.contentEditable = 'false';
-    content.style.userSelect = '';
-    el.classList.remove('editing');
-    flushTextSave(el);
-  }
-
   var textDebounceTimers = {};
+  var pendingText = {};
+  var textRequests = {};
+  var textRevisions = {};
+  var activeTextRequests = 0;
   function scheduleTextSave(el) {
     var id = el.dataset.elementId;
     clearTimeout(textDebounceTimers[id]);
+    var content = el.querySelector('.el-text-content');
+    content.innerHTML = panel.text.innerHTML;
+    textRevisions[id] = (textRevisions[id] || 0) + 1;
+    pendingText[id] = {
+      revision: textRevisions[id],
+      body: { content: panel.text.innerText, rich_content: panel.text.innerHTML }
+    };
+    setSaveStatus('saving');
     textDebounceTimers[id] = setTimeout(function () { flushTextSave(el); }, 500);
   }
 
@@ -170,10 +170,23 @@
     var id = el.dataset.elementId;
     clearTimeout(textDebounceTimers[id]);
     textDebounceTimers[id] = null;
-    var content = el.querySelector('.el-text-content');
-    var text = content ? content.textContent : '';
-    if (selected === el) panel.text.value = text;
-    postJSON(updateElementUrl(id), { content: text });
+    var pending = pendingText[id];
+    if (!pending) return;
+    delete pendingText[id];
+    var previous = textRequests[id] || Promise.resolve();
+    activeTextRequests++;
+    textRequests[id] = previous.then(function () {
+      return postJSON(updateElementUrl(id), pending.body).then(function (res) {
+        activeTextRequests--;
+        if (!res || !res.ok) {
+          if (el.isConnected && textRevisions[id] === pending.revision && !pendingText[id]) {
+            pendingText[id] = pending;
+          }
+        }
+        if (Object.keys(pendingText).length && (!res || !res.ok)) setSaveStatus('error');
+        else if (activeTextRequests || Object.keys(pendingText).length) setSaveStatus('saving');
+      });
+    });
   }
 
   // ---------------- Drag + resize ----------------
@@ -181,7 +194,6 @@
   function attachElementHandlers(el) {
     el.addEventListener('mousedown', function (e) {
       if (e.target.classList.contains('resize-handle')) return;
-      if (el.classList.contains('editing')) return; // let native text editing/selection happen
       e.preventDefault();
       var wasSelected = selected === el;
       selectElement(el);
@@ -270,18 +282,6 @@
           selectElement(el);
           startEditingText(el);
         });
-        content.addEventListener('input', function () {
-          scheduleTextSave(el);
-        });
-        content.addEventListener('blur', function () {
-          stopEditingText(el);
-        });
-        content.addEventListener('keydown', function (e) {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            content.blur();
-          }
-        });
       }
     }
   }
@@ -290,16 +290,40 @@
 
   // ---------------- Properties panel -> element ----------------
 
-  var textDebounce = null;
   panel.text.addEventListener('input', function () {
-    if (!selected) return;
-    var contentEl = selected.querySelector('.el-text-content');
-    if (contentEl) contentEl.textContent = panel.text.value;
-    clearTimeout(textDebounce);
-    textDebounce = setTimeout(function () {
-      textDebounce = null;
-      postJSON(updateElementUrl(selected.dataset.elementId), { content: panel.text.value });
-    }, 400);
+    if (selected && selected.dataset.type === 'text') scheduleTextSave(selected);
+  });
+
+  panel.text.addEventListener('paste', function (event) {
+    event.preventDefault();
+    document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+  });
+  panel.text.addEventListener('drop', function (event) {
+    event.preventDefault();
+  });
+
+  var textSelection = null;
+  document.addEventListener('selectionchange', function () {
+    var selection = window.getSelection();
+    if (selection.rangeCount && panel.text.contains(selection.anchorNode) &&
+        panel.text.contains(selection.focusNode)) {
+      textSelection = selection.getRangeAt(0).cloneRange();
+    }
+  });
+
+  document.querySelectorAll('.rich-command').forEach(function (button) {
+    button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+    button.addEventListener('click', function () {
+      if (!selected || selected.dataset.type !== 'text') return;
+      panel.text.focus();
+      if (textSelection && panel.text.contains(textSelection.commonAncestorContainer)) {
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(textSelection);
+      }
+      document.execCommand(button.dataset.command, false, null);
+      scheduleTextSave(selected);
+    });
   });
 
   panel.fontSize.addEventListener('change', function () {
@@ -353,6 +377,9 @@
     var node = selected;
     postJSON('/admin/training/slides/elements/' + id + '/delete', {}).then(function (res) {
       if (res && res.ok) {
+        clearTimeout(textDebounceTimers[id]);
+        delete pendingText[id];
+        textRevisions[id] = (textRevisions[id] || 0) + 1;
         node.remove();
         selectElement(null);
       }
@@ -363,14 +390,10 @@
 
   if (saveNowBtn) {
     saveNowBtn.addEventListener('click', function () {
-      if (selected && selected.classList.contains('editing')) {
-        stopEditingText(selected);
-      } else if (selected && selected.dataset.type === 'text') {
-        clearTimeout(textDebounce);
-        textDebounce = null;
-        postJSON(updateElementUrl(selected.dataset.elementId), { content: panel.text.value });
+      if (selected && selected.dataset.type === 'text') {
+        flushTextSave(selected);
       } else {
-        setSaveStatus('saved');
+        if (Object.keys(pendingText).length) setSaveStatus('error');
       }
     });
   }
@@ -404,7 +427,7 @@
       div.style.fontWeight = el.bold ? 'bold' : 'normal';
       div.style.textAlign = el.align;
 
-      var content = document.createElement('span');
+      var content = document.createElement('div');
       content.className = 'el-text-content';
       content.textContent = el.content;
       var handle = document.createElement('span');
@@ -508,9 +531,7 @@
 
   // Warn before leaving with a pending debounced save still in flight.
   window.addEventListener('beforeunload', function (e) {
-    var pending = !!textDebounce || Object.keys(textDebounceTimers).some(function (id) {
-      return !!textDebounceTimers[id];
-    });
+    var pending = activeTextRequests || Object.keys(pendingText).length;
     if (pending) {
       e.preventDefault();
       e.returnValue = '';

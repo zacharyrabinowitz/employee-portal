@@ -79,6 +79,10 @@ def migrate():
         )
         print("Added training_slides.background_color")
 
+    if not column_exists(conn, "training_slides", "rich_caption"):
+        conn.execute("ALTER TABLE training_slides ADD COLUMN rich_caption TEXT")
+        print("Added training_slides.rich_caption")
+
     if not column_exists(conn, "training_modules", "is_onboarding"):
         conn.execute(
             "ALTER TABLE training_modules ADD COLUMN is_onboarding INTEGER NOT NULL DEFAULT 0"
@@ -105,6 +109,10 @@ def migrate():
             )"""
         )
         print("Created slide_elements table")
+
+    if not column_exists(conn, "slide_elements", "rich_content"):
+        conn.execute("ALTER TABLE slide_elements ADD COLUMN rich_content TEXT")
+        print("Added slide_elements.rich_content")
 
     if not table_exists(conn, "onboarding_templates"):
         conn.execute(

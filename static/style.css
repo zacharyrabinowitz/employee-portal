@@ -612,6 +612,7 @@ th {
 
 .doc-content {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -624,6 +625,40 @@ th {
 
 .slideshow {
   margin-bottom: 1.25rem;
+}
+
+.slideshow-view-controls {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.6rem;
+}
+
+.slideshow-open {
+  overflow: hidden;
+}
+
+.slideshow-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  padding: 1rem;
+  margin: 0;
+}
+
+.slideshow-expanded .slideshow-viewport {
+  min-height: 0;
+}
+
+.slideshow-expanded .slide-canvas {
+  max-width: none;
+}
+
+.slideshow-expanded .slide > img,
+.slideshow-expanded .slide > video {
+  max-height: none !important;
 }
 
 .slideshow-viewport {
@@ -642,6 +677,7 @@ th {
 .slide {
   display: none;
   width: 100%;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -667,8 +703,13 @@ th {
   text-align: center;
   max-width: 640px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
+.slide-caption p, .slide-caption ul, .slide-caption ol { margin: 0; }
+.slide-caption ul, .slide-caption ol { padding-left: 1.5em; text-align: left; }
+.caption-rich-editor { min-height: 130px; }
 .video-embed-wrap {
   position: relative;
   width: 100%;
@@ -693,6 +734,7 @@ th {
   position: relative;
   width: 100%;
   max-width: 900px;
+  container-type: inline-size;
   aspect-ratio: 16 / 9;
   border-radius: 8px;
   overflow: hidden;
@@ -717,6 +759,57 @@ th {
   line-height: 1.35;
 }
 
+@supports (font-size: 1cqw) {
+  .slide-canvas .slide-el-text {
+    font-size: min(calc(var(--slide-font-size) * 1px), calc(var(--slide-font-size) * 100cqw / 700)) !important;
+  }
+}
+
+.slide-text-alternative {
+  width: 100%;
+  max-width: 900px;
+  text-align: left;
+  color: var(--text);
+}
+
+.slide-text-alternative summary {
+  cursor: pointer;
+  color: var(--primary-dark);
+  font-weight: 600;
+  padding: 0.5rem 0;
+}
+
+.slide-reading-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.slide-el-text p,
+.slide-el-text ul,
+.slide-el-text ol,
+.canvas-el-text p,
+.canvas-el-text ul,
+.canvas-el-text ol,
+.rich-text-editor p,
+.rich-text-editor ul,
+.rich-text-editor ol,
+.slide-reading-text p,
+.slide-reading-text ul,
+.slide-reading-text ol {
+  margin: 0;
+}
+
+.slide-el-text ul,
+.slide-el-text ol,
+.canvas-el-text ul,
+.canvas-el-text ol,
+.rich-text-editor ul,
+.rich-text-editor ol,
+.slide-reading-text ul,
+.slide-reading-text ol {
+  padding-left: 1.5em;
+}
+
 .slideshow-controls {
   display: flex;
   align-items: center;
@@ -735,20 +828,23 @@ th {
 .slideshow-dots {
   display: flex;
   justify-content: center;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.25rem;
   margin-top: 0.65rem;
 }
 
 .dot {
-  width: 8px;
-  height: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: var(--border);
+  background: radial-gradient(circle, var(--border) 4px, transparent 4px);
   cursor: pointer;
 }
 
 .dot.active {
-  background: var(--primary);
+  background: radial-gradient(circle, var(--primary) 4px, transparent 4px);
 }
 
 /* ---------- Slide thumbnail grid (admin) ---------- */
@@ -987,6 +1083,31 @@ th {
   padding: 2px;
 }
 
+.rich-text-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+
+.rich-text-editor {
+  min-height: 150px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.rich-text-editor:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
 .resize-handle {
   position: absolute;
   right: -6px;
@@ -1076,6 +1197,12 @@ details > summary::marker {
     flex-direction: column;
   }
 
+  .slide-editor-canvas-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+  }
+
   .slide-editor-panel {
     flex: 1 1 auto;
     min-width: 0;
@@ -1089,6 +1216,14 @@ details > summary::marker {
 }
 
 @media (max-width: 720px) {
+  .slideshow-viewport {
+    padding: 0.5rem;
+  }
+
+  .slideshow-expanded {
+    padding: 0.5rem;
+  }
+
   .container {
     padding: 1.25rem 1rem 3rem;
   }
